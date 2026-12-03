@@ -9,7 +9,9 @@ __version__ = '1.0'
 __email__ = 'ak.lui@qut.edu.au'
 __status__ = 'Development'
 
-import time
+import os, time
+from base64 import b64encode
+import cv2
 import pandas as pd
 # dash modules
 import dash
@@ -22,6 +24,48 @@ from cgras_datatools.logging_tools import logger
 from detector.model import DETECT_DAO, CONFIG, SystemConfigNames
 from detector.models.visualize import CoralObjectMapModel, CoralObjectMapModelHelper
 from detector.models.heatmap_tools import HeatmapHelper
+from detector.models.detect import CoralObjectDetectModel
+from detector.task_detection import DetectionTaskModel
+
+# the low-resolution annotated image shown beside each heatmap (height in pixels, the heatmap is 600 high)
+LOWRES_IMAGE_HEIGHT = 600
+_LOWRES_CACHE = {}   # (path, mtime) -> base64 jpeg
+
+
+def lowres_annotated_image(tile_sample_id: str, height: int = LOWRES_IMAGE_HEIGHT):
+    """ Return (data URI, link to the full-size image or None, message) of the annotated reconstructed tile image
+    of a tile sample, scaled down to the given height. Without detection results, the reconstructed tile image
+    (not annotated) is returned with a message saying so. The data URI is None if no image is available. """
+    folder = DetectionTaskModel.get_cache_folder(tile_sample_id)
+    if not folder or not os.path.isdir(folder):
+        return None, None, 'The processed folder of this sample is not on this computer.'
+    not_annotated = 'Reconstructed tile, not annotated: coral detection did not run for this sample.'
+    candidates = [(CoralObjectDetectModel.ANNOTATED_WHOLE_RECO_IMAGE_FILENAME, cv2.IMREAD_COLOR, None),
+                  (CoralObjectDetectModel.ANNOTATED_WHOLE_RECO_ORIGINAL_SCALE_IMAGE_FILENAME, cv2.IMREAD_REDUCED_COLOR_8, None),
+                  ('rotated_whole_reco_image.jpg', cv2.IMREAD_COLOR, not_annotated)]
+    for filename, flag, note in candidates:
+        path = os.path.join(folder, filename)
+        if not os.path.isfile(path):
+            continue
+        key = (path, os.path.getmtime(path), height)
+        if key not in _LOWRES_CACHE:
+            img = cv2.imread(path, flag)
+            if img is None:
+                continue
+            h, w = img.shape[:2]
+            if h > height:
+                img = cv2.resize(img, (max(1, int(w * height / h)), height), interpolation=cv2.INTER_AREA)
+            ok, buf = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            if not ok:
+                continue
+            if len(_LOWRES_CACHE) > 64:
+                _LOWRES_CACHE.clear()
+            _LOWRES_CACHE[key] = 'data:image/jpeg;base64,' + b64encode(buf.tobytes()).decode()
+        partial = DetectionTaskModel.get_partial_cache_folder(tile_sample_id)
+        server = f'http://{CONFIG.get(SystemConfigNames.AUX_WEB_HOST, "localhost")}:{CONFIG.get(SystemConfigNames.AUX_WEB_PORT, "8024")}'
+        href = f'{server}/{partial.rstrip("/")}/{filename}' if partial else None
+        return _LOWRES_CACHE[key], href, note
+    return None, None, 'No tile image was generated for this sample (tile reconstruction did not complete).'
 
 class CountHeatmapBlock():
     def __init__(self, app, prefix:str):
@@ -145,6 +189,7 @@ class CountHeatmapBlock():
     def _generate_figures_list(self, coral_trend_model, filter_class, compare_to_index:str=None, show_count_threshold:int=None):
         figures_graph_list = []
         figures_list = []
+        sample_ids = []
         latest_index = len(coral_trend_model) - 1
         max_count = 0
         for index in range(latest_index, -1, -1):
@@ -168,13 +213,46 @@ class CountHeatmapBlock():
                     title=dict(font=dict(size=18, weight='bold'), yref='paper'),
                 )
                 figures_list.append(fig)
-                # children_list.append(html.H4(dbc.Badge(title, className='ms-1 me-2', color='white', text_color='primary')))
-                figures_graph_list.append(dcc.Graph(figure=fig, config=self.default_config, style={'visibility': 'visible'}),)
+                sample_ids.append(the_sample_id)
         # use the max_count to set the maximum value for the scale of the heatmap
         for fig in figures_list:
             fig.update_layout(coloraxis=dict(cmax=max_count))
+        # the displayed rows are built after the colour scale is set (they show copies of the figures)
+        class_label = next((o['label'] for o in (self.class_options or []) if o['value'] == filter_class), None)
+        figures_graph_list = [self._heatmap_with_image(fig, sample_id, class_label) for fig, sample_id in zip(figures_list, sample_ids)]
         return figures_graph_list, figures_list
     
+    # a heatmap with the low-resolution annotated tile image of the same sample beside it, each with a title;
+    # the image is centred vertically on the heatmap
+    def _heatmap_with_image(self, fig, tile_sample_id, class_label=None):
+        # the displayed copy fills its half of the row; the original figure (used for export) keeps its size
+        shown = go.Figure(fig)
+        shown.update_layout(width=None, height=LOWRES_IMAGE_HEIGHT, autosize=True)
+        graph = dcc.Graph(figure=shown, config=dict(self.default_config, responsive=True),
+                          style={'visibility': 'visible', 'height': f'{LOWRES_IMAGE_HEIGHT}px', 'width': '100%'})
+        try:
+            src, href, message = lowres_annotated_image(tile_sample_id)
+        except Exception as e:
+            logger.exception(f'CountHeatmapBlock: low-res image of {tile_sample_id} failed')
+            src, href, message = None, None, f'The annotated tile image could not be loaded: {e}'
+        if src:
+            img = html.Img(src=src, style={'maxHeight': f'{LOWRES_IMAGE_HEIGHT}px', 'maxWidth': '100%', 'cursor': 'zoom-in' if href else 'default'},
+                           title='Click to open the full-size image')
+            image = html.Div([html.A(img, href=href, target='view_image') if href else img,
+                              html.Small(message or 'Annotated tile, click to enlarge', className='text-muted d-block')])
+        else:
+            image = html.Small(message, className='text-muted')
+        heading = lambda text: html.H6(text, className='fw-bold text-secondary mb-1')
+        heatmap_title = f'Heatmap: {class_label} count per tab' if class_label else 'Heatmap: count per tab'
+        left = dbc.Col([heading(heatmap_title), graph], className='col-6')
+        right = dbc.Col([heading('Low Resolution Tile Preview'),
+                         # min-height (not a fixed height): a tall image and its caption make the row taller instead of
+                         # overflowing over the title; the padding keeps a small gap below the title
+                         html.Div(image, className='d-flex align-items-center justify-content-center',
+                                  style={'minHeight': f'{LOWRES_IMAGE_HEIGHT}px', 'paddingTop': '12px', 'paddingBottom': '4px'})],
+                        className='col-6')
+        return dbc.Row([left, right], className='mb-3 g-2')
+
     def _update_class_dropdown(self):
         def update_class_dropdown(tile_id):
             # get options for the dropdown

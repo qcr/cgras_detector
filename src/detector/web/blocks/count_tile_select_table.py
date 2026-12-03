@@ -39,12 +39,17 @@ class CountTileSelectTable():
                     ['datestartswith ']]
         self._columns = [{'name': 'Tile ID', 'id': 'tile_id', 'type': 'text', 'editable': False},
                          {'name': 'Species', 'id': 'species', 'type': 'text', 'editable': False},
-                         {'name': 'Settled On', 'id': 'settle_time', 'type': 'datetime', 'editable': False},
+                         {'name': 'Settled', 'id': 'settle_time', 'type': 'datetime', 'editable': False},
                          ]
         self._datatable = dash_table.DataTable(id=prefix+'datatable', columns=self._columns, style_header={}, fill_width=True, 
                                                 page_current=0, page_size=page_size, page_action='custom',
                                                 filter_action='custom', filter_query='', row_selectable=False,
-                                                cell_selectable=True, row_deletable=False, style_cell={'fontSize': 14}) 
+                                                cell_selectable=True, row_deletable=False,
+                                                style_table={'overflowX': 'auto', 'maxWidth': '100%'},
+                                                style_cell={'fontSize': 13, 'padding': '2px 6px'},
+                                                style_cell_conditional=[
+                                                    {'if': {'column_id': 'species'}, 'whiteSpace': 'normal', 'height': 'auto', 'minWidth': '80px', 'maxWidth': '110px'},
+                                                    {'if': {'column_id': 'settle_time'}, 'width': '86px'}]) 
 
         self.the_panel = html.Div([
                 html.H4([dbc.Badge('TILES IN THE SELECTED SEASON', color='white', text_color='secondary'), ]),
