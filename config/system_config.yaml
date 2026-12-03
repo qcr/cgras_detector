@@ -55,21 +55,29 @@ cgras_detector:
   loctile_model_filename: loctile_model.yaml    # for developers' use and not to be adjusted
   cod_model_filename: coral_object_detect_model.yaml  # for developers' use and not to be adjusted
   output_jpeg_quality: 70                      # JPEG quality for all output images (1-100); lower values reduce disk usage
-  reco_working_scale: 0.08                     # the scale at which the reconstruction process operate on the images, default 0.10
+  reco_working_scale: 0.16                     # retain enough detail for adjacent-row feature matching
   reco_tab_grid_image: True                    # output tab grid annotated images after tile location (working scale always)
   reco_manual_validation_original_scale: True  # output annotated and tab-grid images at original scale for manual validation
   reco_debug_images_at_original_scale: True   # output all intermediate reconstruction images at original scale (large disk usage)
   reco_debug_feature_matching_images: True
-  reco_feature_detectors: ['akaze', 'brisk', 'sift']     # sift, orb, brisk, akaze 
-  reco_feature_matching_confidence_threshold: 0.8    # default 1.2
-  reco_image_matching_min_confidence: 0.8   # between rows matching confidence, default 1.2
-  reco_image2d_matching_min_confidence: 0.8 # row matching confidence, default 1.2
+  reco_feature_detectors: ['sift', 'brisk', 'kaze'] # fallback order
+  reco_feature_matching_confidence_threshold: 0.1    # default 1.2
+  reco_image_matching_min_confidence: 0.1   # between rows matching confidence, default 1.2
+  reco_image2d_matching_min_confidence: 0.1 # row matching confidence, default 1.2
   # reco_error_correction: False            # for developers' use and not to be adjusted
   reco_aspect_ratio_roi_error_rel: 0.1           # the maximum relative error of aspect ratio of rois from that of the original image (default: 0.1)
-  reco_misplaced_roi_erro_rel: 0.1               # the maximum relative error of roi corner placement with respect to the roi sizes (default 0.1)
+  # lenient matching gives lower confidence values, so also lower reco_image_matching_min_confidence,
+  # reco_image2d_matching_min_confidence and reco_feature_matching_confidence_threshold
+  reco_feature_detector_params: {sift: {contrastThreshold: 0.02}, brisk: {thresh: 10}}  # KAZE uses OpenCV defaults
+  reco_feature_matcher_match_conf: 0.2           # ratio-test strictness, default 0.3, lower = more lenient
+  reco_camera_adjuster_confidence_threshold: 0.1 # min pair confidence used in bundle adjustment, default 1.0
+
+  # TILE GEOMETRY
+  # the number of tabs on a tile as [columns, rows]; used when a tile sample does not specify num_tabs
+  num_tabs: [20, 20]
 
   # NOTE: model of the tile holder and frame (OBSOLETE), must be provided by tile sample
-  # tile_size_in_mm: [294, 294]  # default value, only if not defined in the metadata of the tile_sample 
+  # tile_size_in_mm: [295, 295]  # default value, only if not defined in the metadata of the tile_sample 
   # frame_size_in_mm: [280, 280] # default value, only if not defined in the metadata of the tile_sample 
 
   # detection task parameters: locate tile
@@ -78,12 +86,19 @@ cgras_detector:
   # loctile_template_corner_size was 12
   loctile_pixel_classifier_filename: train_set_1.model # latest: tile_corner_detector_hsv_black_20250922.model   # ORIGINAL -> train_set_20250905.model
   loctile_rotate_angle_max: 3.0   # degrees
-  loctile_aspect_ratio_diff_max_rel: 0.05   # 0.05 relative difference
-  loctile_aspect_ratio_diff_max_abs: 0.05   # 0.05 absolute difference
+  loctile_aspect_ratio_diff_max_rel: 0.1   # 0.05 relative difference
+  loctile_aspect_ratio_diff_max_abs: 0.1   # 0.05 absolute difference
   loctile_debug_images: True
   loctile_template_size: 120                     # pixels, default 60
   loctile_template_corner_size: 20                 # pixels, default 12
   loctile_template_type: edge                      # 'edge' (2025+ black config) or 'block' (2024 blue corners)
+  # 'orange_strip': tile corners are offset from the orange strip at the top of the frame in the top row images (*_0.jpg),
+  #   using loctile_frame_size_in_mm and loctile_frame_border_mm; 'template': template matching of the 4 corners
+  loctile_corner_method: orange_strip
+  loctile_frame_size_in_mm: [293, 295]             # outer size of the frame; the orange strip's top-left is its origin
+  loctile_frame_border_mm: 5.5                     # thickness of the frame border (orange strip / side rails), ~425 px
+  loctile_orange_hsv_lower: [5, 120, 120]          # OpenCV HSV range of the orange strip
+  loctile_orange_hsv_upper: [22, 255, 255]
   # detection task parameters: object detection
 
   # NOTE for tile location, the 2024 cgras dataset/aims camera trolley images had the following parameters:

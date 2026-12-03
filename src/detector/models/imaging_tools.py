@@ -18,7 +18,7 @@ from .detector_error import DetectorFailed, DetectorExceptionCodes
 class ImageMap():
     """ Model a 2D list of images as an ImageMap object that facilitates downscaling for reducing the processing time 
     """
-    def __init__(self, images_2d_list:list, working_scale:float=0.1, **kwargs):
+    def __init__(self, images_2d_list:list, working_scale:float=0.16, **kwargs):
         """ the constructor
 
         :param image_map: a list of lists of numpy images representing a 2D grid of images

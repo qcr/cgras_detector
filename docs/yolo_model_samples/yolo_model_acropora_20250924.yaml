@@ -1,0 +1,25 @@
+name: Acropora 20250924
+file: /home/qcr/cgras_data/YoloModel/cgras_data_2024_AmagCCA_trained_20250924_modelYolo8nseg.pt
+species: acropora kenti
+input_image_width: 640
+input_image_height: 640
+valid_start_day: 0
+valid_end_day: null
+# coral_classes: ['alive', 'mask_live']
+# dead_coral_classes: ['dead', 'mask_dead']
+classes_map: 
+  POLYP_SINGLE: []
+  POLYP_MULTI: ['mask_live']
+  POLYP_KEYPART: ['alive']
+  DEAD_CORAL: ['dead', 'mask_dead']
+remarks: 
+# yolo model predict parameters
+yolo_predict_params:
+  conf: 0.4    # default 0.25
+  iou:  0.8              # default 0.7
+  agnostic_nms:           # default False
+# conditions to keep objects
+keep_object_filter:
+  apply: True        # True to apply filter
+  aspect_ratio_max:  4.5 # default 4.0
+  area_min:          100 # default 100 pixels 

@@ -1,0 +1,25 @@
+name: Acropora Palm 0822
+file: /home/qcr/cgras_data/YoloModel/cgras_20250320_yolov8nseg_640p_first30.pt
+species: acropora millepora
+input_image_width: 640
+input_image_height: 640
+valid_start_day: 0
+valid_end_day: null
+# coral_classes: ['alive', 'mask_live']
+# dead_coral_classes: ['dead', 'mask_dead']
+classes_map: 
+  POLYP_SINGLE: []
+  POLYP_MULTI: ['mask_live']
+  POLYP_KEYPART: ['alive']
+  DEAD_CORAL: ['dead', 'mask_dead']
+remarks: 
+# yolo model predict parameters
+yolo_predict_params:
+  conf:               # default 0.25
+  iou:                # default 0.7
+  agnostic_nms:       # default False
+# conditions to keep objects
+keep_object_filter:
+  apply: True        # True to apply filter
+  aspect_ratio_max:  4.5 # default 4.0
+  area_min:          100 # default 100 pixels 

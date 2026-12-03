@@ -14,7 +14,7 @@ import os, sys, threading, collections, time
 from enum import Enum
 # project modules
 import detector.model_base as model_base
-from detector.system_config import SystemConfig, SystemConfigNames
+from detector.system_config import SystemConfig, SystemConfigNames, DEFAULT_NUM_TABS
 from cgras_datatools.logging_tools import logger
 import catkin_pkg.package
 
@@ -70,6 +70,7 @@ class ValueHolder:
 # global variable for accessing the system configuration
 CONFIG:SystemConfig = SystemConfig(namespace='cgras_detector', default_config_folder=os.path.join(os.path.dirname(__file__), '../../config'))
 CGRAS_DATA_FOLDER = os.path.expanduser(CONFIG.get(SystemConfigNames.CGRAS_DATA_FOLDER, '/home/qcr/cgras_data'))
+NUM_TABS = tuple(CONFIG.get(SystemConfigNames.NUM_TABS, DEFAULT_NUM_TABS))    # the global number of tabs (columns, rows) of a tile
 # global variables for import by other modules
 STATE = model_base.StateManager(SystemStates.READY)                              # the state of the detection and visualization processor
 CALLBACK_MANAGER:model_base.CallbackManager = model_base.CallbackManager()      # the callback manager for linking the GUI and the processor
@@ -81,7 +82,7 @@ AUTOMATED_TASK_EXECUTION = ValueHolder()
 
 # global variables for managing database tables
 DETECT_DBFM = DBFile(APP_FILE_MANAGER.database_folder, 'detector.db', [DETECT_DDL, PERSISTENT_STORE_DDL])
-DETECT_DAO:DetectorDAO = DetectorDAO(DETECT_DBFM.db_file)
+DETECT_DAO:DetectorDAO = DetectorDAO(DETECT_DBFM.db_file, default_num_tabs=NUM_TABS)
 PERSISTENT_STORE_DAO:PersistentStoreDAO = PersistentStoreDAO(DETECT_DBFM.db_file)
 # the states of other components
 COORDINATOR_STATE = model_base.StateManager(CoordinatorStates.UNKNOWN)

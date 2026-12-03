@@ -91,11 +91,27 @@ class LocateTileModel():
         self.template_type = kwargs.get(ModelsConfigNames.LOCTILE_TEMPLATE_TYPE.value, 'edge')
         self.matching_score_min = kwargs.get(ModelsConfigNames.LOCTILE_MATCHING_SCORE_MIN.value, 0.5)
         self.rotate_angle_max = kwargs.get(ModelsConfigNames.LOCTILE_ROTATE_ANGLE_MAX.value, 3.0)
+        # other input parameters: orange strip corner detection
+        self.corner_method = kwargs.get(ModelsConfigNames.LOCTILE_CORNER_METHOD.value, 'template')
+        self.frame_border_mm = kwargs.get(ModelsConfigNames.LOCTILE_FRAME_BORDER_MM.value, 5.4)
+        self.orange_frame_size_in_mm = tuple(kwargs.get(ModelsConfigNames.LOCTILE_FRAME_SIZE_IN_MM.value, (295, 295)))
+        self.orange_hsv_lower = tuple(kwargs.get(ModelsConfigNames.LOCTILE_ORANGE_HSV_LOWER.value, (5, 120, 120)))
+        self.orange_hsv_upper = tuple(kwargs.get(ModelsConfigNames.LOCTILE_ORANGE_HSV_UPPER.value, (22, 255, 255)))
         # important model variables
         self.corners_in_reco_space = {}
         self.tile_offset_in_px = self.tile_size_in_px = None
 
     def build(self):
+        if self.corner_method == 'orange_strip':
+            self.corners_in_reco_space = self._locate_corners_orange_strip()
+        elif self.corner_method == 'template':
+            self._locate_corners_template()
+        else:
+            raise DetectorAborted(DetectorExceptionCodes.LOC_FAILED, f'Unknown loctile_corner_method: {self.corner_method}')
+        logger.info(f'LocateTileModel tile corners: {self.corners_in_reco_space}')
+        self._build_from_corners()
+
+    def _locate_corners_template(self):
         logger.info(f'LocateTileModel: starting corner detection with parameters:')
         logger.info(f'  pixel_classifier_model: {self.pixel_classifier_model_filename}')
         logger.info(f'  working_scale: {self.working_scale}')
@@ -144,8 +160,8 @@ class LocateTileModel():
         self.corners_in_reco_space[WhichCorner.TOP_RIGHT] = self.map_location_fn(self.placement_grid_dim[0]-1, 0, self.corners_in_reco_space[WhichCorner.TOP_RIGHT])
         self.corners_in_reco_space[WhichCorner.BOTTOM_LEFT] = self.map_location_fn(0, self.placement_grid_dim[1]-1, self.corners_in_reco_space[WhichCorner.BOTTOM_LEFT])
         self.corners_in_reco_space[WhichCorner.BOTTOM_RIGHT] = self.map_location_fn(self.placement_grid_dim[0]-1, self.placement_grid_dim[1]-1, self.corners_in_reco_space[WhichCorner.BOTTOM_RIGHT])
-        logger.info(f'LocateTileModel tile corners: {self.corners_in_reco_space}')
 
+    def _build_from_corners(self):
         # write annotated whole image if found in the logfile folder
         self._write_annotate_whole_image()
 
@@ -176,28 +192,22 @@ class LocateTileModel():
         # update the detected frame_size in px
         # detected_frame_size_in_px = (frame_topright_corrected[0] - frame_offset[0], frame_bottomleft_corrected[1] - frame_offset[1],)
         self.detected_frame_size_in_px = (frame_topright_corrected[0] - frame_offset[0], frame_bottomleft_corrected[1] - frame_offset[1],)        
-        # test if the ratio of the length and width is not similar to the given frame dimension
+        # The corner templates match the inner corners of the black holder, i.e. the edge of the tile itself,
+        # so the detected rectangle is the tile (not the outer frame) and is checked against tile_size_in_mm.
         detected_frame_size_ratio = self.detected_frame_size_in_px[0] / self.detected_frame_size_in_px[1]
-        frame_size_in_mm_ratio = self.frame_size_in_mm[0] / self.frame_size_in_mm[1]  
+        tile_size_in_mm_ratio = self.tile_size_in_mm[0] / self.tile_size_in_mm[1]
         rel_tol = self.params.get(ModelsConfigNames.LOCTILE_ASPECT_RATIO_DIFF_MAX_REL.value, 0.1)
         abs_tol = self.params.get(ModelsConfigNames.LOCTILE_ASPECT_RATIO_DIFF_MAX_ABS.value, 0.1)
-        if not math.isclose(detected_frame_size_ratio, frame_size_in_mm_ratio, rel_tol=rel_tol, abs_tol=abs_tol):
-            raise DetectorFailed(DetectorExceptionCodes.LOC_FAILED, f'The aspect ratio of the detected frame ({self.detected_frame_size_in_px} {detected_frame_size_ratio:.2f}) is deviated from that of the frame size ({frame_size_in_mm_ratio})')
+        if not math.isclose(detected_frame_size_ratio, tile_size_in_mm_ratio, rel_tol=rel_tol, abs_tol=abs_tol):
+            raise DetectorFailed(DetectorExceptionCodes.LOC_FAILED, f'The aspect ratio of the detected tile ({self.detected_frame_size_in_px} {detected_frame_size_ratio:.2f}) is deviated from that of the tile size ({tile_size_in_mm_ratio:.2f})')
 
-        # compute the detected tile size in pixels from the tile size and frame size
-        # approx_pixel_per_mm_x = detected_frame_size_x / self.frame_size_in_mm[0]
-        # approx_pixel_per_mm_y = detected_frame_size_y / self.frame_size_in_mm[1]  
-        approx_pixel_per_mm_x = self.detected_frame_size_in_px[0] / self.frame_size_in_mm[0]
-        approx_pixel_per_mm_y = self.detected_frame_size_in_px[1] / self.frame_size_in_mm[1]                
-        approx_pixel_per_mm = (approx_pixel_per_mm_x + approx_pixel_per_mm_y) / 2
-        
-        logger.info(f'LocateTile frame size in mm and detected in px: {self.frame_size_in_mm} {detected_frame_size_x, detected_frame_size_y}')
-        logger.info(f'LocateTile approx_pixel_per_mm: {approx_pixel_per_mm_x:.2f} {approx_pixel_per_mm_y:.2f} (frame and tile size in mm: {self.frame_size_in_mm} {self.tile_size_in_mm})')
-        logger.info(f'LocateTile frame_offset: {frame_offset}')
-        logger.info(f'LocateTile frame_size: {self.detected_frame_size_in_px} (pixel per mm: {approx_pixel_per_mm_x:.2f} {approx_pixel_per_mm_y:.2f})')
-        
-        # compute tile offset, assuming that the frame holder width is the same on all sides
-        holder_width_in_pixel = ((self.frame_size_in_mm[0] - self.tile_size_in_mm[0]) / 2) * approx_pixel_per_mm_x, ((self.frame_size_in_mm[1] - self.tile_size_in_mm[1]) / 2) * approx_pixel_per_mm_y
+        approx_pixel_per_mm_x = self.detected_frame_size_in_px[0] / self.tile_size_in_mm[0]
+        approx_pixel_per_mm_y = self.detected_frame_size_in_px[1] / self.tile_size_in_mm[1]
+
+        logger.info(f'LocateTile tile size in mm: {self.tile_size_in_mm} (frame size in mm: {self.frame_size_in_mm})')
+        logger.info(f'LocateTile detected corners offset: {frame_offset} size: {self.detected_frame_size_in_px} (pixel per mm: {approx_pixel_per_mm_x:.2f} {approx_pixel_per_mm_y:.2f})')
+
+        holder_width_in_pixel = (0, 0)
         # NOTE: for testing - override by the param 'test_only_holder_width_in_px' 
         if 'test_only_holder_width_in_px' in self.params:
             holder_width_in_pixel = self.params['test_only_holder_width_in_px']  # (x, y)
@@ -212,6 +222,313 @@ class LocateTileModel():
         # write rotated whole image original scale if found in the logfile folder
         self._write_rotated_whole_image_original_scale()
         
+    def _locate_corners_orange_strip(self) -> dict:
+        """ Locates the 4 tile corners (in the reconstructed image space) from the orange strip along the top of the frame.
+
+        The top-left of the strip is the origin O of the frame (size Fx by Fy, border thickness b). With u along the strip
+        and v perpendicular to it (pointing down), the tile corners are TL = O + b u + b v, TR = O + (Fx - b) u + b v,
+        BL = O + b u + (Fy - b) v and BR = O + (Fx - b) u + (Fy - b) v. The strip ends at the inner edge of the right rail,
+        so its length is Fx - b, which gives the pixel resolution.
+        """
+        frame_size_in_mm = self.orange_frame_size_in_mm
+        logger.info(f'LocateTileModel: starting orange strip corner detection with parameters:')
+        logger.info(f'  frame_size_in_mm: {frame_size_in_mm}')
+        logger.info(f'  frame_border_mm: {self.frame_border_mm}')
+        logger.info(f'  orange_hsv: {self.orange_hsv_lower} - {self.orange_hsv_upper}')
+        kernel = np.ones((15, 15), np.uint8)
+        sample_step = 50  # px between the sampled top edge points of the strip
+        segments = []
+        for col_index, image_filepath in enumerate(self.images_2d_list[0]):
+            image = cv2.imread(image_filepath)
+            if image is None:
+                raise DetectorAborted(DetectorExceptionCodes.OS_ERROR, f'Failed to read {image_filepath}')
+            width = image.shape[1]
+            mask = cv2.inRange(cv2.cvtColor(image, cv2.COLOR_BGR2HSV), self.orange_hsv_lower, self.orange_hsv_upper)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+            n_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+            for label in range(1, n_labels):
+                x, y, w, h, area = stats[label]
+                # keep only long, mostly filled horizontal strips
+                if w < 0.1 * width or w < 4 * h or area < 0.5 * w * h:
+                    continue
+                component = labels[y:y + h, x:x + w] == label
+                columns = np.unique(np.append(np.arange(0, w, sample_step), w - 1))
+                column_has_pixels = component[:, columns].any(axis=0)
+                column_tops = component[:, columns].argmax(axis=0)
+                points = [(float(x + c), float(y + t)) for c, t, valid in zip(columns, column_tops, column_has_pixels) if valid]
+                points_in_reco = np.array(self.map_location_fn(col_index, 0, points), np.float64).reshape(-1, 2)
+                segments.append({
+                    'col_index': col_index,
+                    'points': points_in_reco,
+                    'thickness': float(h),
+                    'cut_at_left': x == 0,
+                    'cut_at_right': x + w >= width,
+                })
+                logger.info(f'Orange strip candidate in top row image {col_index}: bbox {(int(x), int(y), int(w), int(h))} reco x {points_in_reco[0][0]:.0f} - {points_in_reco[-1][0]:.0f}')
+        if not segments:
+            raise DetectorFailed(DetectorExceptionCodes.LOC_FRAME_MISSING, f'No orange strip found in the top row images')
+
+        # chain the strip pieces of neighbouring images (overlapping in the reco space) and pick the longest chain;
+        # a screw on the strip may also split it, so pieces are joined across gaps up to the strip thickness
+        segments.sort(key=lambda s: s['points'][0][0])
+        chains = []
+        for segment in segments:
+            for chain in chains:
+                chain_points = np.concatenate([s['points'] for s in chain])
+                chain_right = chain_points[:, 0].max()
+                segment_left = segment['points'][0][0]
+                thickness = max(max(s['thickness'] for s in chain), segment['thickness'])
+                # compare the heights of the strip near the junction, robust to the bends of the edge around a screw
+                chain_height = np.median(chain_points[chain_points[:, 0] >= chain_right - 2 * thickness, 1])
+                segment_height = np.median(segment['points'][segment['points'][:, 0] <= segment_left + 2 * thickness, 1])
+                if segment_left - chain_right <= thickness and abs(segment_height - chain_height) <= thickness:
+                    chain.append(segment)
+                    break
+            else:
+                chains.append([segment])
+        chain = max(chains, key=lambda c: max(s['points'][-1][0] for s in c) - c[0]['points'][0][0])
+        # the overlapping images see the same strip end with small registration errors, so take each end from the
+        # pieces not cut by the image border, provided they reach (within the strip thickness) the extent of the chain
+        chain_thickness = max(s['thickness'] for s in chain)
+        chain_left = min(s['points'][0][0] for s in chain)
+        chain_right = max(s['points'][-1][0] for s in chain)
+        left_candidates = [s for s in chain if not s['cut_at_left']]
+        right_candidates = [s for s in chain if not s['cut_at_right']]
+        left_segment = min(left_candidates, key=lambda s: s['points'][0][0]) if left_candidates else None
+        right_segment = max(right_candidates, key=lambda s: s['points'][-1][0]) if right_candidates else None
+        if left_segment is None or right_segment is None \
+                or left_segment['points'][0][0] - chain_left > chain_thickness \
+                or chain_right - right_segment['points'][-1][0] > chain_thickness:
+            raise DetectorFailed(DetectorExceptionCodes.LOC_FRAME_MISSING, f'An end of the orange strip is outside the top row images')
+        left_end, right_end = left_segment['points'][0], right_segment['points'][-1]
+
+        # fit the top edge of the strip, excluding the rounded ends
+        points = np.concatenate([s['points'] for s in chain])
+        margin = 2 * max(s['thickness'] for s in chain)
+        inner_points = points[(points[:, 0] > left_end[0] + margin) & (points[:, 0] < right_end[0] - margin)]
+        if len(inner_points) < 2:
+            inner_points = points
+        vx, vy, x0, y0 = cv2.fitLine(inner_points.astype(np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01).flatten()
+        u = np.array([vx, vy], np.float64) if vx >= 0 else -np.array([vx, vy], np.float64)
+        v = np.array([-u[1], u[0]])
+        line_point = np.array([x0, y0], np.float64)
+        origin = line_point + np.dot(left_end - line_point, u) * u
+        strip_end = line_point + np.dot(right_end - line_point, u) * u
+        strip_length = float(np.dot(strip_end - origin, u))
+
+        pixel_per_mm = strip_length / (frame_size_in_mm[0] - self.frame_border_mm)
+        border = self.frame_border_mm * pixel_per_mm
+        frame_width, frame_height = frame_size_in_mm[0] * pixel_per_mm, frame_size_in_mm[1] * pixel_per_mm
+        logger.info(f'Orange strip origin {tuple(origin.round(1))} end {tuple(strip_end.round(1))} length {strip_length:.0f} px angle {math.degrees(math.atan2(u[1], u[0])):.2f} deg')
+        logger.info(f'Orange strip pixel per mm {pixel_per_mm:.2f}, frame size {frame_width:.0f} x {frame_height:.0f} px, border {border:.0f} px')
+
+        def _corner(along, across):
+            return tuple((origin + along * u + across * v).tolist())
+        corners = {
+            WhichCorner.TOP_LEFT: _corner(border, border),
+            WhichCorner.TOP_RIGHT: _corner(frame_width - border, border),
+            WhichCorner.BOTTOM_LEFT: _corner(border, frame_height - border),
+            WhichCorner.BOTTOM_RIGHT: _corner(frame_width - border, frame_height - border),
+        }
+        debug_points = {'strip': points}
+        bottom_corners = self._locate_bottom_corners(origin, u, v, frame_width, frame_height, border, debug_points)
+        if bottom_corners is None:
+            logger.warning(f'Bottom rail not found in the bottom row images, the bottom corners are from the frame size')
+        else:
+            corners.update(bottom_corners)
+        self._write_orange_strip_image(debug_points, origin, strip_end, corners)
+        return corners
+
+    def _locate_bottom_corners(self, origin, u, v, frame_width, frame_height, border, debug_points:dict):
+        """ Locates the bottom corners on the bottom rail of the frame in the bottom row images, so that they do not depend on the frame size
+        (the stitching may stretch the frame a little).
+
+        Positions are expressed in the frame coordinates (s along the orange strip, t perpendicular to it, from the origin).
+        The screws along the centre of the bottom and side rails locate the rails; the inner edges of the rails (the step in brightness
+        between the rail and the black sockets or the tabs) are then refined and fitted with lines; the bottom corners are their intersections.
+        """
+        row_index = len(self.images_2d_list) - 1
+        to_frame = lambda p: np.array([np.dot(np.asarray(p) - origin, u), np.dot(np.asarray(p) - origin, v)])
+        to_reco = lambda s, t: origin + s * u + t * v
+        gray_scale = 0.5
+
+        # load the bottom row images, detect the screws and compute a homography from the reco space to the image (for the search)
+        images, screws = [], []
+        for col_index, image_filepath in enumerate(self.images_2d_list[row_index]):
+            image = cv2.imread(image_filepath)
+            if image is None:
+                raise DetectorAborted(DetectorExceptionCodes.OS_ERROR, f'Failed to read {image_filepath}')
+            height, width = image.shape[:2]
+            grid = [(float(x), float(y)) for x in np.linspace(0, width - 1, 5) for y in np.linspace(0, height - 1, 5)]
+            grid_in_reco = np.array(self.map_location_fn(col_index, row_index, grid), np.float64).reshape(-1, 2)
+            homography, _ = cv2.findHomography(grid_in_reco, np.array(grid, np.float64))
+            image_screws = self._detect_screws(image, border)
+            if image_screws:
+                screws_in_reco = np.array(self.map_location_fn(col_index, row_index, [(x, y) for x, y, _ in image_screws]), np.float64).reshape(-1, 2)
+                for screw_in_reco, (_, _, radius) in zip(screws_in_reco, image_screws):
+                    # the same screw may be seen in two overlapping images
+                    if all(np.linalg.norm(screw_in_reco - other) > radius for other, _ in screws):
+                        screws.append((screw_in_reco, radius))
+            gray = cv2.cvtColor(cv2.resize(image, None, fx=gray_scale, fy=gray_scale, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+            images.append({'col_index': col_index, 'gray': gray, 'homography': homography, 'screws': image_screws})
+        screws_in_frame = np.array([to_frame(p) for p, _ in screws]).reshape(-1, 2)
+        debug_points['screws'] = [p for p, _ in screws]
+
+        # bottom rail: the centre line through its screws, otherwise where the frame size puts it
+        search = 0.05 * frame_height
+        rail_t = frame_height - border / 2
+        bottom = screws_in_frame[(screws_in_frame[:, 0] > border) & (screws_in_frame[:, 0] < frame_width - border) & (np.abs(screws_in_frame[:, 1] - rail_t) < search)]
+        bottom_line = self._fit_line(bottom[:, 0], bottom[:, 1], 0.3 * border, (0.0, rail_t))
+        logger.info(f'Bottom rail screws (s, t) in the frame space: {bottom.round(0).tolist()}; rail centre offset from the frame size {np.polyval(bottom_line, frame_width / 2) - rail_t:.0f} px')
+        predicted_bottom = (bottom_line[0], bottom_line[1] - border / 2)
+
+        # side rails: their screws visible in the bottom row images, otherwise where the orange strip ends put them
+        side = screws_in_frame[(screws_in_frame[:, 1] > frame_height / 2) & (screws_in_frame[:, 1] < np.polyval(bottom_line, screws_in_frame[:, 0]) - border)]
+        left = side[np.abs(side[:, 0] - border / 2) < border / 2]
+        right = side[np.abs(side[:, 0] - (frame_width - border / 2)) < border / 2]
+        predicted_left = np.median(left[:, 0]) + border / 2 if len(left) else border
+        predicted_right = np.median(right[:, 0]) - border / 2 if len(right) else frame_width - border
+        logger.info(f'Side rail screws (s, t) in the frame space: left {left.round(0).tolist()} right {right.round(0).tolist()}')
+
+        # refine the inner edges of the rails
+        step = border / 4
+        samples = [(s, np.polyval(predicted_bottom, s)) for s in np.arange(predicted_left + border, predicted_right - border, step)]
+        bottom_edge = self._find_rail_edge(images, row_index, [to_reco(s, t) for s, t in samples], 'y', border, gray_scale)
+        bottom_edge = np.array([to_frame(p) for p in bottom_edge]).reshape(-1, 2)
+        t_range = np.arange(np.polyval(predicted_bottom, frame_width / 2) - 0.25 * frame_height, np.polyval(predicted_bottom, frame_width / 2) - border, step)
+        left_edge = self._find_rail_edge(images, row_index, [to_reco(predicted_left, t) for t in t_range], 'x', border, gray_scale)
+        left_edge = np.array([to_frame(p) for p in left_edge]).reshape(-1, 2)
+        right_edge = self._find_rail_edge(images, row_index, [to_reco(predicted_right, t) for t in t_range], 'x', border, gray_scale)
+        right_edge = np.array([to_frame(p) for p in right_edge]).reshape(-1, 2)
+        debug_points['edges'] = [to_reco(s, t) for s, t in np.concatenate([bottom_edge, left_edge, right_edge])]
+
+        min_points = 5
+        bottom_line = self._fit_line(bottom_edge[:, 0], bottom_edge[:, 1], 0.4 * border, predicted_bottom, min_points)
+        left_line = self._fit_line(left_edge[:, 1], left_edge[:, 0], 0.4 * border, (0.0, predicted_left), min_points)
+        right_line = self._fit_line(right_edge[:, 1], right_edge[:, 0], 0.4 * border, (0.0, predicted_right), min_points)
+        logger.info(f'Rail inner edge points: bottom {len(bottom_edge)} left {len(left_edge)} right {len(right_edge)}')
+        if len(bottom) == 0 and len(bottom_edge) < min_points:
+            return None
+
+        def _intersect(side_line):
+            # t = bottom_line(s) and s = side_line(t), the lines are near perpendicular
+            s = np.polyval(side_line, np.polyval(bottom_line, side_line[1]))
+            for _ in range(3):
+                s = np.polyval(side_line, np.polyval(bottom_line, s))
+            return s, np.polyval(bottom_line, s)
+        bottom_left, bottom_right = _intersect(left_line), _intersect(right_line)
+        logger.info(f'Bottom corners in the frame space: left {np.round(bottom_left, 0).tolist()} right {np.round(bottom_right, 0).tolist()} (from the frame size: {round(border)}, {round(frame_width - border)} x {round(frame_height - border)})')
+        return {
+            WhichCorner.BOTTOM_LEFT: tuple(to_reco(*bottom_left).tolist()),
+            WhichCorner.BOTTOM_RIGHT: tuple(to_reco(*bottom_right).tolist()),
+        }
+
+    def _detect_screws(self, image:np.ndarray, border:float) -> list:
+        """ Returns the (x, y, radius) of the silver screw heads on the dark rails (not those on the orange strip or among the tabs) """
+        scale = 0.25
+        small = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        gray = cv2.medianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), 5)
+        orange = cv2.inRange(hsv, self.orange_hsv_lower, self.orange_hsv_upper)
+        circles = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT, 1.5, 0.75 * border * scale, param1=120, param2=35,
+                                   minRadius=int(0.18 * border * scale), maxRadius=int(0.4 * border * scale))
+        screws = []
+        for x, y, r in (circles[0] if circles is not None else []):
+            x, y, r = int(x), int(y), int(r)
+            head = np.zeros(gray.shape, np.uint8)
+            cv2.circle(head, (x, y), int(r * 0.8), 255, -1)
+            ring = np.zeros(gray.shape, np.uint8)
+            cv2.circle(ring, (x, y), int(r * 1.8), 255, -1)
+            cv2.circle(ring, (x, y), int(r * 1.2), 0, -1)
+            _, head_saturation, head_value, _ = cv2.mean(hsv, head)
+            ring_value = cv2.mean(hsv, ring)[2]
+            ring_orange = cv2.mean(orange, ring)[0] / 255
+            if head_value >= 110 and head_saturation <= 90 and ring_value <= 110 and ring_orange < 0.3:
+                screws.append((x / scale, y / scale, r / scale))
+        return screws
+
+    @staticmethod
+    def _fit_line(x, y, tolerance, default, min_points=1):
+        """ Returns (slope, intercept) of y = f(x) robust to outliers; a level line through the median for a single point; the default if too few points """
+        x, y = np.asarray(x, np.float64), np.asarray(y, np.float64)
+        if len(x) < min_points or len(x) == 0:
+            return tuple(default)
+        keep = np.abs(y - np.median(y)) < tolerance
+        if keep.sum() < max(min_points, 1):
+            return tuple(default)
+        if keep.sum() == 1 or np.ptp(x[keep]) < tolerance:
+            return (0.0, float(np.median(y[keep])))
+        line = np.polyfit(x[keep], y[keep], 1)
+        for _ in range(2):
+            residual = np.abs(np.polyval(line, x) - y)
+            keep = residual < max(tolerance / 4, 2.5 * np.median(residual[keep]))
+            if keep.sum() < max(min_points, 2):
+                break
+            line = np.polyfit(x[keep], y[keep], 1)
+        return tuple(line)
+
+    def _find_rail_edge(self, images:list, row_index:int, predicted_points, axis:str, border:float, gray_scale:float) -> list:
+        """ Searches across (along axis 'y' for the bottom rail, 'x' for the side rails) each predicted point of a rail inner edge
+        for the strongest step in brightness, in every bottom row image showing it; returns the edge points in the reco space """
+        half_band, window, half_width = 0.4 * border, 0.3 * border, 0.15 * border
+        min_contrast = 8
+        edges = []
+        for image in images:
+            gray, homography = image['gray'], image['homography']
+            height, width = gray.shape
+            predicted = cv2.perspectiveTransform(np.array(predicted_points, np.float64).reshape(-1, 1, 2), homography).reshape(-1, 2)
+            found = []
+            for x, y in predicted:
+                along, across = (x, y) if axis == 'y' else (y, x)
+                # the screws are much brighter than the rails
+                if any(abs((sx if axis == 'y' else sy) - along) < 2 * sr and abs((sy if axis == 'y' else sx) - across) < half_band + window + sr for sx, sy, sr in image['screws']):
+                    continue
+                lo, hi = int((across - half_band - window) * gray_scale), int((across + half_band + window) * gray_scale)
+                a0, a1 = int((along - half_width) * gray_scale), int((along + half_width) * gray_scale)
+                limit_across, limit_along = (height, width) if axis == 'y' else (width, height)
+                if lo < 0 or hi > limit_across or a0 < 0 or a1 > limit_along:
+                    continue
+                band = gray[lo:hi, a0:a1] if axis == 'y' else gray[a0:a1, lo:hi].T
+                profile = np.median(band, axis=1).astype(np.float64)
+                w = max(1, int(window * gray_scale))
+                cumulative = np.concatenate([[0.0], np.cumsum(profile)])
+                index = np.arange(w, len(profile) - w + 1)
+                contrast = np.abs((cumulative[index + w] - cumulative[index]) - (cumulative[index] - cumulative[index - w])) / w
+                best = int(np.argmax(contrast))
+                if contrast[best] < min_contrast:
+                    continue
+                edge_across = (lo + index[best]) / gray_scale
+                found.append((float(along), float(edge_across)) if axis == 'y' else (float(edge_across), float(along)))
+            if found:
+                edges.extend(np.array(self.map_location_fn(image['col_index'], row_index, found), np.float64).reshape(-1, 2))
+        return edges
+
+    def _write_orange_strip_image(self, debug_points:dict, origin, strip_end, corners:dict):
+        if not self.write_debug_images or self.logdata_folder is None:
+            return
+        scale = self.params.get(ModelsConfigNames.RECO_WORKING_SCALE.value, None)
+        image = cv2.imread(os.path.join(self.logdata_folder, LocateTileModel.FILENAME_WHOLE_RECO_IMAGE)) if scale else None
+        if image is None:
+            return
+        to_px = lambda p: (int(p[0] * scale), int(p[1] * scale))
+        for point in debug_points.get('strip', []):
+            cv2.circle(image, to_px(point), 1, (255, 0, 255), -1)
+        for point in debug_points.get('edges', []):
+            cv2.circle(image, to_px(point), 1, (255, 255, 0), -1)
+        for point in debug_points.get('screws', []):
+            cv2.circle(image, to_px(point), 5, (0, 255, 255), 1)
+        cv2.line(image, to_px(origin), to_px(strip_end), (0, 0, 255), 1)
+        cv2.circle(image, to_px(origin), 6, (0, 0, 255), 2)
+        cv2.circle(image, to_px(strip_end), 6, (0, 0, 255), 2)
+        half = 8
+        for corner in corners.values():
+            x, y = to_px(corner)
+            cv2.rectangle(image, (x - half, y - half), (x + half, y + half), (0, 255, 0), 2)
+        debug_image_filepath = os.path.join(self.logdata_folder, 'orange_strip_corners.jpg')
+        if not cv2.imwrite(debug_image_filepath, image, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality]):
+            raise DetectorAborted(DetectorExceptionCodes.OS_ERROR, f'Failed to write orange strip output to {debug_image_filepath}')
+
     def _locate_corner(self, original_image:np.ndarray, which_corner:WhichCorner, fine_search:bool=False):
         # image = self._apply_tile_filter(original_image)
         image = self._apply_tile_filter_classifier(original_image)

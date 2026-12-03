@@ -70,9 +70,12 @@ cgras_detector:
   reco_aspect_ratio_roi_error_rel: 0.1           # the maximum relative error of aspect ratio of rois from that of the original image
   reco_misplaced_roi_erro_rel: 0.1               # the maximum relative error of roi corner placement with respect to the roi sizes
 
+  # the number of tabs on a tile as [columns, rows]
+  num_tabs: [19, 18]
+
   # model of the tile holder and frame
-  tile_size_in_mm: [294, 294]  # default value, only if not defined in the metadata of the tile_sample 
-  frame_size_in_mm: [280, 280] # default value, only if not defined in the metadata of the tile_sample 
+  tile_size_in_mm: [295, 295]  # default value, only if not defined in the metadata of the tile_sample 
+  frame_size_in_mm: [266, 252] # default value, only if not defined in the metadata of the tile_sample 
 
   # detection task parameters: locate tile
   loctile_pixel_classifier_filename: train_set_20250905.model

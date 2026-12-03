@@ -9,7 +9,8 @@ __version__ = '1.0'
 __email__ = 'ak.lui@qut.edu.au'
 __status__ = 'Development'
 
-import os, math, yaml, contextlib, glob, time, shutil, traceback
+import os, math, yaml, contextlib, glob, time, shutil, traceback, json
+from urllib.parse import quote
 from enum import Enum
 from collections import defaultdict, OrderedDict
 import datetime
@@ -26,7 +27,8 @@ from detector.models.reconstruct import ImageReconstructModel, ImageReconstructM
 
 from detector.models.locate_tile import LocateTileModel, LocateTileModelHelper
 from detector.html.lightbox import LightboxHelper
-from detector.model import DETECT_DAO, APP_FILE_MANAGER, CONFIG, SystemConfigNames     
+from detector.model import DETECT_DAO, APP_FILE_MANAGER, CONFIG, SystemConfigNames, NUM_TABS     
+from detector.dao_detect import resolve_source_image_path
 
 
 class ProgressStages(Enum):
@@ -202,7 +204,11 @@ class DetectionTaskModel():
         # collect the image file path into a 2d grid first, before building a 2d list
         grid_size_x, grid_size_y = 0, 0
         for captured_image in captured_image_list:
-            capture_image_grid[(captured_image['capture_x'], captured_image['capture_y'])] = captured_image['file_path']
+            filepath = resolve_source_image_path(captured_image['file_path'])
+            if filepath is None or not os.path.isfile(filepath):
+                raise FileNotFoundError(f'Source image not found in Original or Export: {filepath}')
+            logger.info(f'Reconstruction input ({captured_image["capture_x"]}, {captured_image["capture_y"]}): {filepath}')
+            capture_image_grid[(captured_image['capture_x'], captured_image['capture_y'])] = filepath
             grid_size_x = max(grid_size_x, captured_image['capture_x'])
             grid_size_y = max(grid_size_y, captured_image['capture_y'])
         # build the 2d list
@@ -216,6 +222,43 @@ class DetectionTaskModel():
                 row_images.append(capture_image_grid[(x, y)])
             image_map_as_list.append(row_images)
         return image_map_as_list, (grid_size_x, grid_size_y,)
+
+    def _prepare_source_cache(self):
+        """Invalidate pre-Original caches and caches built from different inputs."""
+        manifest = {
+            'version': 1,
+            'images': [
+                [{'path': os.path.abspath(path), 'size': os.stat(path).st_size,
+                  'mtime_ns': os.stat(path).st_mtime_ns} for path in row]
+                for row in self.image_map_as_list
+            ],
+            'geometry_params': {key: value for key, value in self.params.items()
+                                if key.startswith(('reco_', 'loctile_'))
+                                or key in ('tile_size_in_mm', 'frame_size_in_mm', 'num_tabs')},
+        }
+        # Normalize tuples and lists before comparing with JSON loaded from disk.
+        manifest = json.loads(json.dumps(manifest))
+        manifest_file = os.path.join(self.logdata_folder, 'source_images.json')
+        try:
+            with open(manifest_file) as stream:
+                previous = json.load(stream)
+        except (OSError, ValueError):
+            previous = None
+        if previous != manifest:
+            logger.info('Source images or geometry settings changed (or no provenance): rebuilding all stages from selected source images')
+            filenames = [self.params.get(key, default) for key, default in (
+                ('reco_model_filename', 'reco_model.yaml'),
+                ('loctile_model_filename', 'loctile_model.yaml'),
+                ('cod_model_filename', 'coral_object_detect_model.yaml'))]
+            paths = [os.path.join(self.logdata_folder, name) for name in filenames]
+            paths.extend(glob.glob(os.path.join(self.logdata_folder, 'object_list_*.yaml')))
+            for path in paths:
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+            # Other deletion errors must stop execution rather than reuse stale data.
+        return manifest_file, manifest
     
     def execute_task_reco(self):
         self.progress_model.start_stage(ProgressStages.RECO)
@@ -224,6 +267,7 @@ class DetectionTaskModel():
             self.image_map_as_list, self.image_grid_dim = self._build_image_map_as_list(self.tile_sample_id)
         except Exception as e:
             raise DetectorFailed(DetectorExceptionCodes.INPUT_DATA_INVALID, f'Image file in the capture grid not found', e = e)
+        manifest_file, manifest = self._prepare_source_cache()
         # load the cached ImageReconstructModel if exists, or build a new model from captured images
         reco_model_file = os.path.join(self.logdata_folder, self.params.get(ModelsConfigNames.RECO_MODEL_FILENAME.value, 'reco_model.yaml'))
         try:
@@ -239,6 +283,8 @@ class DetectionTaskModel():
                 raise DetectorCancelled(DetectorExceptionCodes.CANCELLED_BY_SYSTEM, 'Received an cancel command from the system')
             self.reco_model.build()
             ImageReconstructModelHelper.to_yaml(self.reco_model, reco_model_file)
+        with open(manifest_file, 'w') as stream:
+            json.dump(manifest, stream, indent=2)
         self.progress_model.end_stage(ProgressStages.RECO)
         
     def execute_task_loctile(self):
@@ -265,12 +311,12 @@ class DetectionTaskModel():
     def _draw_tab_grid_images(self):
         if not self.logdata_folder:
             return
-        n_cols = self.tile_sample_dict.get('tab_ncols', 20)
-        n_rows = self.tile_sample_dict.get('tab_nrows', 20)
+        n_cols = self.tile_sample_dict.get('tab_ncols', None)
+        n_rows = self.tile_sample_dict.get('tab_nrows', None)
         if n_cols is None or n_cols <= 0:
-            n_cols = 20
+            n_cols = NUM_TABS[0]
         if n_rows is None or n_rows <= 0:
-            n_rows = 20
+            n_rows = NUM_TABS[1]
         tile_origin = self.loctile_model.get_tile_origin_in_image_space()
         tile_size = self.loctile_model.get_tile_size_in_image_space()
         # working-scale tab grid image
