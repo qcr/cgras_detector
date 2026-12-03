@@ -1,0 +1,46 @@
+# Example tile sample spec file for the CGRAS detector
+# (Sample page > Import Tile Sample From Spec Yaml File).
+# The format is described in cgras_detector/docs/TILE_SAMPLE_YAML_FORMAT.md
+#
+# This example has a 2 x 2 capture grid to keep it short; captures from the CGRAS robot are
+# usually 4 columns (x = 0..3) by 6 rows (y = 0..5), i.e. 24 images.
+# The ids and the image folder are made up: replace them with your own before importing.
+
+# --- required: the tile and the capture session
+tile_id: 2026Nov-999000000000088        # <season>-<tile RFID>
+batch_id: CG1-261113090908              # capture session id: <station>-<yymmddHHMMSS>
+batch_time: '2026-11-13 09:09:08'       # start of the capture session (YYYY-MM-DD HH:MM:SS)
+season: 2026Nov                         # spawning season; letters, digits and _ only
+species: acropora kenti                 # genus and species, letters and spaces (case and extra spaces are ignored)
+settle_time: '2026-11-08'               # settlement date (YYYY-MM-DD); age = batch_time - settle_time in days
+tile_size: [280, 280]                   # tile size in mm [width, height]
+frame_size: [295, 295]                  # frame size in mm [width, height]
+
+# --- optional
+species_code: Aken                      # short species code used in folder names (from the coordinator's species register)
+num_tabs: [19, 18]                      # tabs on the tile [columns, rows]; default from the detector configuration
+spawn_time: '2026-11-01'                # spawning date (YYYY-MM-DD)
+importer_id: YAML                       # who or what created this file
+operator: Unknown                       # person responsible
+remarks: example import                  # free text shown in the confirm dialog
+
+# --- required: the images of the capture grid
+# 'file' is joined to image_files_parent_folder (absolute path on the detector computer).
+# If the path contains an 'Export' folder the detector uses the matching 'Original' image when it exists.
+image_files_parent_folder: /path/to/2026Nov-Aken-999000000000088_CG1-261113090908/Export
+images:
+  - x: 0
+    y: 0
+    file: 2026Nov-999000000000088_CG1-261113090908_0_0.jpg
+  - x: 1
+    y: 0
+    file: 2026Nov-999000000000088_CG1-261113090908_1_0.jpg
+  - x: 0
+    y: 1
+    file: 2026Nov-999000000000088_CG1-261113090908_0_1.jpg
+  - x: 1
+    y: 1
+    file: 2026Nov-999000000000088_CG1-261113090908_1_1.jpg
+    metadata:                           # optional, any key/values; stored with the image
+      focus: 1
+    capture_id: 2026Nov-999000000000088_CG1-261113090908-1-1   # optional, default <tile_id>_<batch_id>-<x>-<y>
