@@ -12,7 +12,7 @@ __email__ = 'ak.lui@qut.edu.au'
 __status__ = 'Development'
 
 import sys, os, signal
-import http.server
+import http.server, urllib.parse
 import socketserver
 
 import rospy
@@ -45,6 +45,20 @@ if __name__ == '__main__':
     class Handler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=DIRECTORY, **kwargs)
+        # '<folder>/?list' lists the files of a folder even when it has an index.html
+        def send_head(self):
+            parts = urllib.parse.urlsplit(self.path)
+            if 'list' in urllib.parse.parse_qs(parts.query, keep_blank_values=True):
+                path = self.translate_path(self.path)
+                if os.path.isdir(path):
+                    if not parts.path.endswith('/'):
+                        self.send_response(301)
+                        self.send_header('Location', parts.path + '/?' + parts.query)
+                        self.send_header('Content-Length', '0')
+                        self.end_headers()
+                        return None
+                    return self.list_directory(path)
+            return super().send_head()
         # stop the log print to console
         def log_message(self, format, *args):
             ...

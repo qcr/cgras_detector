@@ -19,6 +19,7 @@ from dash.exceptions import PreventUpdate
 from detector.model import DETECT_DAO, PERSISTENT_STORE_DAO, CONFIG, SystemConfigNames
 from detector.dao_detect import SampleStatusNames
 from detector.task_detection import DetectionTaskModel
+from detector.web.blocks.sample_folders import SampleFolderPanel
 from cgras_datatools.logging_tools import logger
 
 class TileSampleTable():
@@ -55,19 +56,23 @@ class TileSampleTable():
                          {'name': 'Remarks', 'id': 'remarks', 'type': 'text', 'editable': False},                                                                         
                          ]
     
+        # long remarks (error messages) wrap within the column so that the table fits the page
         self._style_cell_conditional=[
             {'if': {'column_id': 'remarks'},
-            'fontSize': 14}
+            'fontSize': 13, 'whiteSpace': 'normal', 'height': 'auto', 'textAlign': 'left',
+            'minWidth': '200px', 'maxWidth': '460px', 'overflowWrap': 'anywhere'}
         ]
+        style_table = {'overflowX': 'auto', 'maxWidth': '100%'}
         if paginagate is not None and isinstance(paginagate, int):
             self._datatable = dash_table.DataTable(id=prefix+'datatable', columns=self._columns, fill_width=True, row_selectable='multi',
-                                               style_cell_conditional=self._style_cell_conditional, 
+                                               style_cell_conditional=self._style_cell_conditional, style_table=style_table, 
                                                cell_selectable=allow_view, row_deletable=False, page_current=0, page_size=paginagate)
         else:
             self._datatable = dash_table.DataTable(id=prefix+'datatable', columns=self._columns, fill_width=True, row_selectable='multi',
-                                               style_cell_conditional=self._style_cell_conditional, 
+                                               style_cell_conditional=self._style_cell_conditional, style_table=style_table, 
                                                cell_selectable=allow_view, row_deletable=False)
 
+        self._sample_folder_panel = SampleFolderPanel(app, prefix + 'view_')
         self._viewdata_modal = dbc.Modal([
                     dbc.ModalHeader(dbc.ModalTitle('View analysis results of the tile sample')),
                     html.Div([
@@ -79,8 +84,9 @@ class TileSampleTable():
                         dbc.Button('Feature Matching Images', target='view_image', external_link=True, id=prefix+'view_feature_match_link', color='primary'),  
                         dbc.Button('Annotated Blobs', target='view_image', external_link=True, id=prefix+'view_annotated_blobs_link', color='primary'),                       
                         ]
-                        , className='d-grid gap-2 col-8 mx-auto p-2 pb-3')
-                    ], id=prefix+'view_modal', is_open=False)
+                        , className='d-grid gap-2 col-8 mx-auto p-2 pb-3'),
+                    html.Div([html.Hr(className='mt-0'), self._sample_folder_panel.get_panel()], className='col-10 mx-auto pb-3 text-center'),
+                    ], id=prefix+'view_modal', is_open=False, size='lg')
         
         # define confirm panel in a modal
         self._reprocess_mode_radio = dcc.RadioItems(id=prefix+'reprocess_mode', options={
@@ -155,7 +161,8 @@ class TileSampleTable():
                             Output(prefix+'view_feature_match_link', 'href'),
                             Output(prefix+'view_feature_match_link', 'disabled'),
                             Output(prefix+'view_annotated_blobs_link', 'href'),
-                            Output(prefix+'view_annotated_blobs_link', 'disabled'),],
+                            Output(prefix+'view_annotated_blobs_link', 'disabled'),
+                            Output(self._sample_folder_panel.sample_id_store, 'data'),],
                         [Input(prefix+'row_view_store', 'data')], prevent_initial_call=True)(self._view_row_confirmed())          
 
         self.app.callback([Output(prefix+'confirm_reprocess_modal', 'is_open', allow_duplicate=True)],
@@ -399,7 +406,7 @@ class TileSampleTable():
             return (True, modal_title, view_reconstruct_href, view_reconstruct_href==None, view_annotated_href, view_annotated_href==None, 
                     # view_annotated_original_href, view_annotated_original_href==None,
                     view_feature_match_href, view_feature_match_href==None, 
-                    view_annotated_blobs_href, view_annotated_blobs_href==None)
+                    view_annotated_blobs_href, view_annotated_blobs_href==None, tile_sample_id)
         return view_row_confirmed
     
     def _style_selected_rows(self):
