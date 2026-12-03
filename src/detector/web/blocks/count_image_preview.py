@@ -10,6 +10,7 @@ __email__ = 'ak.lui@qut.edu.au'
 __status__ = 'Development'
 
 import os
+import glob
 import cv2
 import pandas as pd
 from base64 import b64encode
@@ -19,7 +20,7 @@ from dash import html, dcc, Input, Output, State
 import dash_bootstrap_components as dbc
 from dash.exceptions import PreventUpdate
 from cgras_datatools.logging_tools import logger
-from detector.model import DETECT_DAO
+from detector.model import DETECT_DAO, APP_FILE_MANAGER
 from detector.models.detect import CoralObjectDetectModel
 from detector.task_detection import DetectionTaskModel
 
@@ -35,6 +36,7 @@ class CountImagePreviewBlock():
     def __init__(self, app, prefix: str, container_id: str = None):
         self.app = app
         self.prefix = prefix + 'cip_'
+        self._sample_folder_cache = {}   # tile_sample_id -> located output folder
         self._build_panel()
         self._register_internal_callbacks()
 
@@ -573,10 +575,66 @@ class CountImagePreviewBlock():
             html.Div(graph, style={'overflowX': 'auto'}),
         ])
 
-    def _find_image_path(self, tile_sample_id: int):
-        logdata_folder = DetectionTaskModel.get_cache_folder(tile_sample_id)
-        if not logdata_folder or not os.path.isdir(logdata_folder):
-            return None, 'Sample data folder not found on disk.'
+    _OUTPUT_MARKERS = (
+        CoralObjectDetectModel.ANNOTATED_WHOLE_RECO_ORIGINAL_SCALE_IMAGE_FILENAME,
+        CoralObjectDetectModel.ANNOTATED_WHOLE_RECO_IMAGE_FILENAME,
+    )
+
+    @classmethod
+    def _has_annotated_image(cls, folder: str) -> bool:
+        return any(os.path.isfile(os.path.join(folder, name)) for name in cls._OUTPUT_MARKERS)
+
+    def _locate_sample_folder(self, tile_sample_id: str):
+        """Return (folder, expected_folder) for a tile sample's pipeline output.
+
+        A missing folder is reported as missing (no folder is created). If the output is
+        not at its expected folder (e.g. moved by hand, or the season was renamed in the
+        DB), search the data folder for a directory named after the tile sample that
+        contains an annotated image.
+        """
+        cached = self._sample_folder_cache.get(tile_sample_id)
+        if cached and os.path.isdir(cached):
+            return cached, cached
+        data_root = os.path.join(APP_FILE_MANAGER.detector_folder, APP_FILE_MANAGER.DATA_SUBFOLDER)
+        expected, season = None, None
+        try:
+            season = DETECT_DAO.get_tile_sample(tile_sample_id)['season']
+            # the stored output folder (species-based layout), or the legacy <season>/<id> folder
+            expected = DetectionTaskModel.get_cache_folder(tile_sample_id)
+        except Exception:
+            logger.exception(f'ImagePreview: failed to look up season for tile_sample {tile_sample_id}')
+        # tile_sample ids are '<season>-<rfid>_<batch_id>'; the pattern '*-<rfid>_<batch_id>' also matches
+        # folders of the species-based layout ('<season>-<SPP>-<rfid>_<batch_id>') and folders whose
+        # season was renamed in the DB after processing.
+        patterns = [glob.escape(tile_sample_id)]
+        if season and tile_sample_id.startswith(season + '-'):
+            patterns.append('*-' + glob.escape(tile_sample_id[len(season) + 1:]))
+        folder = None
+        if expected and os.path.isdir(expected) and (
+                self._has_annotated_image(expected) or
+                os.path.isfile(os.path.join(expected, 'reco_model.yaml'))):
+            folder = expected
+        else:
+            candidates = []
+            for pattern in patterns:
+                candidates = [d for d in glob.glob(os.path.join(data_root, '**', pattern), recursive=True)
+                              if os.path.isdir(d) and self._has_annotated_image(d)]
+                if candidates:
+                    break
+            if candidates:
+                folder = max(candidates, key=os.path.getmtime)
+                logger.info(f'ImagePreview: tile_sample {tile_sample_id} output found at {folder} '
+                            f'(expected {expected})')
+            elif expected and os.path.isdir(expected) and os.listdir(expected):
+                folder = expected   # exists with partial output: diagnose the failed stage
+        if folder:
+            self._sample_folder_cache[tile_sample_id] = folder
+        return folder, expected
+
+    def _find_image_path(self, tile_sample_id: str):
+        logdata_folder, expected = self._locate_sample_folder(tile_sample_id)
+        if not logdata_folder:
+            return None, f'Sample data folder not found on disk (expected {expected}).'
 
         orig_path = os.path.join(
             logdata_folder,

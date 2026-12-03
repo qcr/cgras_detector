@@ -33,8 +33,8 @@ class CoralObjectMapModelHelper():
         :param map_size: the dimension of the map as a tuple of (ncols, nrows)
         :return: a tuple of (filename, path)
         """
-        tile_sample_dict = DETECT_DAO.get_tile_sample(tile_sample_id)
-        logdata_folder = APP_FILE_MANAGER.get_detector_subfolder(APP_FILE_MANAGER.DATA_SUBFOLDER, tile_sample_dict['season'], tile_sample_id)
+        from detector.task_detection import DetectionTaskModel   # imported here to avoid a circular import
+        logdata_folder = DetectionTaskModel.get_output_folder(DETECT_DAO.get_tile_sample(tile_sample_id))
         cache_filename = f'countmap_{tile_sample_id}_{map_size[0]}_{map_size[1]}.yaml' 
         cache_file = os.path.join(logdata_folder, cache_filename)         
         return cache_file, logdata_folder

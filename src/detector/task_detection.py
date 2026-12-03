@@ -147,7 +147,7 @@ class DetectionTaskModel():
             self.params = CONFIG.to_params([SystemConfigNames, ModelsConfigNames])
         # load the params with other config variables
         self.working_scale = self.params.get(ModelsConfigNames.RECO_WORKING_SCALE.value, 0.1) 
-        self.logdata_folder = self.params[ModelsConfigNames.LOGDATA_FOLDER.value] = APP_FILE_MANAGER.get_detector_subfolder(APP_FILE_MANAGER.DATA_SUBFOLDER, self.season, self.tile_sample_id)
+        self.logdata_folder = self.params[ModelsConfigNames.LOGDATA_FOLDER.value] = DetectionTaskModel.get_output_folder(self.tile_sample_dict, create=True)
         # self.params[ModelsConfigNames.YOLO_MODEL_FILE.value] = self.yolo_model_dict['model_file_path']
         # self.params[ModelsConfigNames.COD_BLOB_SIZE.value] = (self.yolo_model_dict['input_image_width'], self.yolo_model_dict['input_image_height'], )
         # self.params[ModelsConfigNames.OBJECT_CLASSES_MAP.value] = self.yolo_model_dict['classes_map']
@@ -603,20 +603,22 @@ class DetectionTaskModel():
 
     @staticmethod
     def delete_cache_files(tile_sample_id:str, delete_reco=False, delete_object_list=False, delete_object_detection_model=False):
-        with contextlib.suppress(FileNotFoundError, Exception):
-            logdata_folder = DetectionTaskModel.get_cache_folder(tile_sample_id)        
-            if delete_reco:
-                os.remove(os.path.join(logdata_folder, CONFIG.get(ModelsConfigNames.RECO_MODEL_FILENAME.value, 'reco_model.yaml')))
-                os.remove(os.path.join(logdata_folder, CONFIG.get(ModelsConfigNames.LOCTILE_MODEL_FILENAME.value, 'loctile_model.yaml')))
-                
-            if delete_object_list:
-                delete_object_detection_model = True
-                for file in glob.glob(os.path.join(logdata_folder, 'object_list_*.yaml')):
-                    logger.warning(f'delete_cache_files: {file}')
-                    os.remove(file)
-            
-            if delete_object_detection_model:            
-                os.remove(os.path.join(logdata_folder, CONFIG.get(ModelsConfigNames.COD_MODEL_FILENAME.value, 'coral_object_detect_model.yaml')))
+        logdata_folder = DetectionTaskModel.get_cache_folder(tile_sample_id)
+        paths = []
+        if delete_reco:
+            paths.extend(os.path.join(logdata_folder, CONFIG.get(key, default)) for key, default in (
+                (ModelsConfigNames.RECO_MODEL_FILENAME.value, 'reco_model.yaml'),
+                (ModelsConfigNames.LOCTILE_MODEL_FILENAME.value, 'loctile_model.yaml')))
+        if delete_object_list:
+            delete_object_detection_model = True
+            paths.extend(glob.glob(os.path.join(logdata_folder, 'object_list_*.yaml')))
+        if delete_object_detection_model:
+            paths.append(os.path.join(logdata_folder, CONFIG.get(ModelsConfigNames.COD_MODEL_FILENAME.value, 'coral_object_detect_model.yaml')))
+        for path in paths:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
                 
     @staticmethod
     def delete_cache_folder(tile_sample_id:str):
@@ -624,22 +626,42 @@ class DetectionTaskModel():
             logdata_folder = DetectionTaskModel.get_cache_folder(tile_sample_id)
             shutil.rmtree(logdata_folder, ignore_errors=True)        
 
+    # return the output folder of a tile sample relative to the detector data folder: the stored output_folder,
+    # or the legacy <season>/<tile_sample_id> if it exists on disk, or the species-based layout
+    @staticmethod
+    def get_relative_output_folder(tile_sample_dict:dict) -> str:
+        if tile_sample_dict.get('output_folder'):
+            return tile_sample_dict['output_folder']
+        data_root = APP_FILE_MANAGER.get_detector_subfolder(APP_FILE_MANAGER.DATA_SUBFOLDER)
+        legacy = os.path.join(str(tile_sample_dict['season']), tile_sample_dict['id'])
+        if os.path.isdir(os.path.join(data_root, legacy)):
+            return legacy
+        return DETECT_DAO.compute_output_folder(tile_sample_dict['tile_id'], tile_sample_dict['batch_id'], tile_sample_dict['season'],
+                                                tile_sample_dict['species'], tile_sample_dict.get('species_code'))[1]
+
+    # return the absolute output folder of a tile sample; the folder is only created when create is True
+    @staticmethod
+    def get_output_folder(tile_sample_dict:dict, create:bool=False) -> str:
+        folder = os.path.join(APP_FILE_MANAGER.get_detector_subfolder(APP_FILE_MANAGER.DATA_SUBFOLDER),
+                              DetectionTaskModel.get_relative_output_folder(tile_sample_dict))
+        if create:
+            os.makedirs(folder, exist_ok=True)
+        return folder
+
+    # return the output folder of a tile sample (without creating it), or None if the tile sample is not found
     @staticmethod
     def get_cache_folder(tile_sample_id:str):
         try:
-            tile_sample_dict = DETECT_DAO.get_tile_sample(tile_sample_id)
-            logdata_folder = APP_FILE_MANAGER.get_detector_subfolder(APP_FILE_MANAGER.DATA_SUBFOLDER, tile_sample_dict['season'], tile_sample_id)
-            return logdata_folder
-        except:
+            return DetectionTaskModel.get_output_folder(DETECT_DAO.get_tile_sample(tile_sample_id))
+        except Exception:
             return None
     
+    # return the output folder relative to the data folder (served by the aux web server) URL-quoted for links
     @staticmethod
     def get_partial_cache_folder(tile_sample_id:str):
         try:
-            tile_sample_dict = DETECT_DAO.get_tile_sample(tile_sample_id)
-            partial_logdata_folder = os.path.join(tile_sample_dict['season'], tile_sample_id)
-            return partial_logdata_folder    
-        except:
+            return quote(DetectionTaskModel.get_relative_output_folder(DETECT_DAO.get_tile_sample(tile_sample_id)))
+        except Exception:
             return None
 
 # ---------------------------------------
