@@ -27,6 +27,7 @@ from detector.web.dashapp_main import DashApplicationMain
 from detector.model import APP_FILE_MANAGER, STATE, CONFIG, SystemStates, DETECT_DAO, AUTOMATED_TASK_EXECUTION, SystemConfigNames, TaskStatusNames, TaskTypes, SampleStatusNames, CALLBACK_MANAGER, CallbackTypes
 from detector.model import COORDINATOR_STATE, CoordinatorStates
 from detector.task_detection import DetectionTaskModel
+from detector.tile_results_export import export_results_to_sample_folder_async
 from detector.models.detector_error import DetectorException, DetectorFailed, DetectorAborted, DetectorCancelled, DetectorExceptionCodes
 
 # project modules: frame locator
@@ -322,6 +323,8 @@ class ApplicationCoordinator(object):
                     the_detection_task:DetectionTaskModel = STATE.get_var('the_detection_task')
                     if the_detection_task:
                         DETECT_DAO.update_tile_sample_status(tile_sample_id, SampleStatusNames.DONE.value)
+                        # write the results export of the tile, unzipped, into the sample's output folder (background)
+                        export_results_to_sample_folder_async(tile_sample_id)
                         DETECT_DAO.add_task_record(TaskTypes.DETECT_CORALS.value, tile_sample_id, 
                             the_detection_task.get_start_time_iso8601(), int(the_detection_task.get_time_lapsed()), TaskStatusNames.SUCCESS.value, None)                      
                         

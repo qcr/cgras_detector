@@ -23,6 +23,7 @@ from cgras_datatools.logging_tools import logger
 from detector.model import DETECT_DAO, SampleStatusNames
 from detector.models.visualize import CoralObjectMapModel, CoralObjectMapModelHelper
 from detector.models.heatmap_tools import HeatmapHelper
+from .oscar_csv import build_oscar_csv
 
 class CountResultDownloadBlock():
     def __init__(self, app, prefix):
@@ -53,6 +54,7 @@ class CountResultDownloadBlock():
             dcc.Store(id=self.tile_id_store_id),
             dropdown,
             dcc.Download(id=prefix+'download_figures_zip_file'),
+            dcc.Download(id=prefix+'download_oscar_csv_file'),
             ], 
             id=prefix+'main_panel', className='mx-auto')
         
@@ -73,7 +75,8 @@ class CountResultDownloadBlock():
             [Input(self.prefix+'download_figures', 'n_clicks'),
              State(self.tile_id_store_id, 'data')], prevent_initial_call=True, allow_duplicate=True)(self._download_figures_selected())   
         
-        self.app.callback([Output(self.prefix+'download_figures_zip_file', 'data')],
+        self.app.callback([Output(self.prefix+'download_figures_zip_file', 'data'),
+                           Output(self.prefix+'download_oscar_csv_file', 'data')],
             [Input(self.prefix+'download_excel', 'n_clicks'),
              State(self.tile_id_store_id, 'data')], prevent_initial_call=True, allow_duplicate=True)(self._download_excel_selected())           
         
@@ -172,6 +175,8 @@ class CountResultDownloadBlock():
                 
                 # create complex index for tab indices
                 tab_index_list = None
+                # OSCAR CSV is built from the oldest sample (trend is sorted by batch_time ASC)
+                oscar_csv_str = None
 
                 # go through each tile sample id and retrieve the coral detection
                 for index, row in coral_count_trend_df.iterrows():
@@ -229,6 +234,8 @@ class CountResultDownloadBlock():
                     merged_df.insert(loc=2, column='batch_time', value=batch_time)
                     merged_df.insert(loc=3, column='age', value=age)
                     merged_df.to_excel(writer, sheet_name=f'Detect-Tabs-{row["batch_time"][:10]}', index=False)
+                    if oscar_csv_str is None:
+                        oscar_csv_str = build_oscar_csv(merged_df)
                     
                     # generate count map for the tile sample id
                     vt_model = CoralObjectMapModel(tile_sample_id)
@@ -252,6 +259,8 @@ class CountResultDownloadBlock():
                 # wrap up the excel file and send for download
                 output_encoded = b64encode(output.getvalue()).decode()
                 data = dict(content=output_encoded, filename=f'{tile_id}_data.xlsx', base64=True)            
-                return (data,)
+                csv_data = (dict(content=oscar_csv_str, filename=f'{tile_id}_data.csv')
+                            if oscar_csv_str is not None else dash.no_update)
+                return (data, csv_data)
             
         return download_excel_selected
