@@ -14,6 +14,7 @@ import sys, os, signal, io, time, traceback
 from urllib.parse import urlparse, parse_qs
 import dash
 import dash_bootstrap_components as dbc
+import cgras_datatools.about_page as about_page
 from dash import html, dcc
 from dash.exceptions import PreventUpdate
 from dash_auth import BasicAuth
@@ -62,6 +63,7 @@ class DashApplicationMain():
 
         self.app = APP
         self.flask_server = self.app.server
+        about_page.register_about_assets(self.flask_server)   # images of the About page
         self.dash_thread = None
         # define the pages
         self._dashboard_page = page_dashboard.DashboardPage(self.app, CONFIG.get(SystemConfigNames.DASHBOARD_REFRESH_CYCLES, 1))
@@ -97,10 +99,11 @@ class DashApplicationMain():
                         dbc.NavItem(dbc.NavLink('Export', href='/bulk_exporter')),
                         # dbc.NavItem(dbc.NavLink('Health', href='/page_coral_health')),
                         dbc.NavItem(dbc.NavLink('Model', href='/page_yolo_model')),
+                        dbc.NavItem(dbc.NavLink('About', href='/about')),
                         # dbc.NavItem(dbc.NavLink('System', href='/page_setup')),
                     ],
                     brand=brand_div,
-                    brand_href='/page_monitor', color='#ffcc99', dark=False, className='fs-3 text-primary text')  # #ffcc99
+                    brand_href='/page_monitor', color='#ffcc99', dark=False, className='fs-4 text-primary text')  # #ffcc99
 
         # self._navbar_simple = dbc.NavbarSimple(
         #             brand=html.H3('CGRAS Coral Counting and Visualization'), color='#cccc99', className='fs-4 text')      
@@ -166,6 +169,8 @@ class DashApplicationMain():
                     page_content = self._setup_page.layout()              
                 elif pathname == '/db':
                     page_content = self._db_browse_page.layout()                                        
+                elif pathname == '/about':
+                    page_content = about_page.about_layout('detector')
                 elif pathname == '/': 
                     page_content = self._dashboard_page.layout()
                 else: # if redirected to unknown link
